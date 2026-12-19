@@ -1,215 +1,49 @@
-<p align="center">
-  <img src="assets/lanpower-icon.png" alt="LanPower Logo" width="104" />
-</p>
+# LanPower 配对版
 
-<h1 align="center">LanPower</h1>
+这是基于 [Mohammask/LanPower](https://github.com/Mohammask/LanPower/tree/27bf2dc19e21547428137ef4382436d69ff76497) 的独立分支，供 Android 手机在局域网内控制 Windows 的睡眠、休眠、重启和关机。电脑端是普通用户权限的托盘程序。手机端保留原来的 Material 3 界面，改用独立包名和配对密钥。
 
-<p align="center">
-  <strong>Lightweight local power controller for Linux &amp; Windows — paired with a Material 3 Android app.</strong><br />
-  Wake, Sleep, Reboot, and Shut down machines across your LAN with a single tap, using only native OS tools and zero third-party agent packages.
-</p>
+**两端都要使用配对版。** 旧版 Android、旧版 Windows PowerShell 服务和原项目 Linux 脚本使用另一套协议，不能混用。这个分支只改动 Android 和 Windows。保留的 Linux 脚本没有这些安全保护。
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20Android-0ea5e9?style=flat-square" alt="Platforms" />
-  <img src="https://img.shields.io/github/v/release/Mohammask/LanPower?style=flat-square&color=6366f1&label=Release" alt="Latest Release" />
-  <img src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square" alt="MIT License" />
-  <img src="https://img.shields.io/badge/3rd--Party%20Packages-None-334155?style=flat-square" alt="No Third-Party Packages" />
-</p>
+## 首次配对
 
-<p align="center">
-  <a href="#screenshots">Screenshots</a> •
-  <a href="#features">Features</a> •
-  <a href="#quick-start">Quick Start</a> •
-  <a href="#security-architecture">Security</a> •
-  <a href="#api-reference">API</a> •
-  <a href="#troubleshooting--faq">FAQ</a>
-</p>
+1. 在 Windows 10 或 11 x64 上运行 `LanPower.Trusted.exe`。小体积版本依赖 [.NET 8 桌面运行时 x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/8.0)。如果装过原版 Windows 服务，先用原版管理器的卸载选项移除 `LanPowerAgent`。新程序不会替你关掉旧服务。
+2. 手机和电脑连到同一可信局域网。在 Android 7.0 或更高版本上安装这份 APK，打开 **LanPower 配对版**。
+3. 电脑端默认只接受 Windows 归类为专用的以太网或 Wi-Fi 连接。若你信任当前 Wi-Fi，但系统将它归为公用，可在电脑端勾选 **临时允许当前 Wi-Fi**。该选项只在当前进程的本次连接上有效，重连、地址改变或退出后需要重新确认。遇到多条公用 Wi-Fi 候选时不会自动任选一条。不要在陌生热点上放行。
+4. 在电脑的 **添加手机** 区域输入 6 至 12 位数字 PIN，点击 **开启配对**。建议使用随机的 8 位或更长数字，避开手机锁屏密码。配对窗口持续 120 秒，所有来源共用 5 次错误额度。成功一次即关闭，关闭窗口到托盘也会取消配对。
+5. 手机点 **配对电脑**，输入电脑窗口显示的 IPv4，点 **获取指纹**。逐组比较两端显示的 5 组字符。完全相同才勾选确认、输入 PIN 并点 **配对**。如不相同，停止并重新检查地址。
+6. 核对手机卡片和电脑信任列表中的配对 ID。以后打开应用即可控制。电脑端关闭窗口会保留托盘图标，右键可退出。需要登录后自动运行时，先把 EXE 放入固定位置，再勾选 **登录 Windows 时启动**。
 
----
+**信任管理**　手机丢失、转让或需要重配时，请先在电脑端按配对 ID 点 **撤销信任**。手机端移除记录只删除本机数据。若断网恰好发生在电脑已接受配对而手机未保存密钥时，撤销电脑上新出现的 ID，再重新配对。
 
-## Screenshots
+## 换网络和连接排查
 
-<table>
-  <tr>
-    <th align="center" width="50%">Live LAN Dashboard</th>
-    <th align="center" width="50%">Built-in Setup Guide</th>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <img src="assets/screenshot-dashboard.jpg" alt="LanPower Dashboard" width="260" />
-    </td>
-    <td align="center" width="50%">
-      <img src="assets/screenshot-setup.jpg" alt="LanPower Setup Screen" width="260" />
-    </td>
-  </tr>
-</table>
+- 应用启动、返回前台或下拉刷新时会尝试原地址。失败后，手机在当前 Wi-Fi 或以太网子网广播带有身份校验的查找请求。电脑响应通过校验后，还要用完整证书指纹和原密钥验证在线状态，成功才保存新地址。电源指令不会自动重发。
+- 需要同一 IPv4 子网的私有地址，支持 `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`，实际接口前缀长度限定为 8 到 30。电脑端使用 TCP 8888 传输加密数据，UDP 8888 用于重新发现。仅为本程序在可信的本地子网放行所需流量。不要做公网端口转发。
+- Windows 防火墙可能单独拦截程序，包括临时允许的 Wi-Fi。程序不改防火墙或网络类型。路由器客户端隔离会阻止直连。广播受限但可以直连时，可从手机设备菜单编辑 IP，仍需原配对身份通过验证。VPN、访客网络或不同 VLAN 可能影响连接。
+- 休眠依赖 Windows 已启用该功能，可用 `powercfg /a` 查看。**已接收指令** 仅表示程序接受了请求，最终结果受 Windows、电源策略和其他应用影响。关机与重启不带强制关闭应用参数，请提前保存文件。
+- 可选的 **网络唤醒** 在设备菜单里。它直接给网卡发送传统 WoL 广播，会暴露 MAC，且网卡不验证发送者。配对认证覆盖在线控制，无法给关机后的网卡加上身份校验。程序不会主动启用 WoL、修改网卡设置或快速启动。
+- 应用只在当前 Windows 用户登录并运行程序时可用。退出前取消自启，删除 EXE 即可停止使用。要彻底清除电脑身份和全部配对，请在退出后删除当前用户的 `%LOCALAPPDATA%\LanPower.Trusted\identity.bin`。重新启动会生成新身份，所有手机需要重新配对。
 
----
+## 安全设计
 
-## Features
+- 使用系统 TLS 1.2 或 1.3，仅接受 AES-GCM 套件。首次读取证书时在应用发送数据前中止连接。用户核对 SHA-256 指纹的前 20 个十六进制字符后，发送 PIN 的新连接以及所有后续连接都固定校验完整 32 字节指纹。电脑证书仅用于本应用，不安装到系统根证书库。
+- 短 PIN 只在显式开启配对时用于验证，经 TLS 加密传输。电脑生成随机 16 字节设备 ID 和独立的 32 字节对称认证密钥。PIN 不写入配置。手机使用 Android Keystore 导入 HMAC 密钥，设备列表只存 ID、指纹、名称、地址和可选 MAC。Windows 使用当前用户的 DPAPI 加密存储证书私钥和设备密钥。已控制同一 Windows 用户会话或解锁手机的攻击者不在此防护范围内。
+- 每个 TLS 连接只处理一个请求。状态与电源操作都必须提交针对新随机挑战的 HMAC-SHA256，覆盖设备 ID 和动作。未配对的客户端能观察到开放的端口、TLS 证书以及协议握手，无法匿名查询主机名、MAC 或下达电源指令。未提供 HTTP 回退、通用命令执行、云中转和遥测。
+- UDP 发现使用独立消息标记和随机数。局域网能看到广播流量，但报文不含固定设备 ID、主机名或操作。重放发现请求可能引起查找响应，无法触发任何电源动作。本程序无法防止网络阻断或耗尽连接资源。
 
-- **Native OS Agents (No Third-Party Packages):**
-  - **Linux:** Uses only Python 3.7+'s standard library and `systemd` (with optional `ethtool` for Wake-on-LAN persistence — no `pip` packages or external frameworks).
-  - **Windows 10 / 11:** Pure built-in PowerShell, .NET, and Task Scheduler (no extra runtimes required).
-- **Full Power Control:** Wake-on-LAN (`Magic Packet`), Sleep / Suspend, Reboot, and Shutdown.
-- **Smart Interactive Installer:** Distinguishes physical vs. virtual network adapters, verifies port availability, configures persistent Wake-on-LAN (`ethtool` + NetworkManager on Linux; driver/WMI settings + Fast Startup check on Windows), and includes a clean uninstaller.
-- **Material 3 Android Companion:** Built with Kotlin & Jetpack Compose featuring automatic LAN scanning, pull-to-refresh status polling, confirmation dialogs, and PIN lockout feedback.
+## 从源码构建
 
----
+在仓库根目录使用 Windows PowerShell、.NET SDK、JDK 21 和 Android SDK 36。配置 `ANDROID_HOME` 和 `JAVA_HOME` 后执行以下命令。
 
-## Quick Start
-
-### 1. Install the Agent on Your PC / Server
-
-#### Linux (Ubuntu, Debian, Fedora, Arch, openSUSE)
-Requires `systemd` and `Python 3.7+` (the installer can install `python3` and optional `ethtool` via your distro's package manager). Run as `root`:
-```bash
-curl -fsSL https://raw.githubusercontent.com/Mohammask/LanPower/main/linux/lanpower.sh | sudo bash
-```
-
-#### Windows 10 / 11
-Run in an **Administrator** PowerShell window:
 ```powershell
-irm https://raw.githubusercontent.com/Mohammask/LanPower/main/windows/lanpower.ps1 | iex
+dotnet run --project windows/Tests
+dotnet publish windows/Trusted -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -o dist/windows
+Set-Location android
+.\gradlew.bat app:testDebugUnitTest app:assembleDebug app:assembleRelease
 ```
 
-> **Tip:** Feel free to inspect [`linux/lanpower.sh`](linux/lanpower.sh) and [`windows/lanpower.ps1`](windows/lanpower.ps1) directly before piping them to your shell.
+调试 APK 由 Android 工具链签名。未配置本地发布签名时，发布构建生成 unsigned APK，需要用自己的密钥签名。使用同一签名才能保留安装并覆盖升级。不要把密钥提交到仓库。
 
-Both scripts launch an interactive CLI manager where you can install the background service, set or remove a PIN, inspect live status & WoL state, or completely uninstall.
+先构建 Windows 测试项目，Kotlin 单元测试会自动启动仅监听回环地址的模拟服务，校验 TLS、配对、查找、撤销和操作编号。测试服务仅记录指令。Android 设备测试应在空白测试模拟器上运行，详见 [测试说明](TESTING.md)。
 
-### 2. Install the Android App
-
-Download the latest APK from **[GitHub Releases](https://github.com/Mohammask/LanPower/releases)** and install it on your Android device.
-
-### 3. Scan & Control
-
-Open **LanPower**, tap **Scan LAN or Add Device**, enter your PIN if configured, and manage your machines immediately.
-
----
-
-## Security Architecture
-
-LanPower is designed for safe operation on private local networks without unnecessary attack surface:
-
-| Layer | Implementation |
-| --- | --- |
-| **LAN-Only Firewall** | **Linux (UFW / `firewalld`):** scopes rules strictly to private LAN subnets (`RFC1918`, `100.64.0.0/10`, link-local) and skips public IP subnets (rules are tracked and cleanly pruned on port change or uninstall).<br />**Windows (Windows Defender Firewall):** restricts access using `LocalSubnet` on the `Private` network profile (and detects `Public` networks during setup, offering to switch them to `Private`). |
-| **Constant-Time PIN Auth** | Optional `X-Auth-Token` verification using `hmac.compare_digest` (Linux) and constant-time bitwise XOR comparison (Windows). Requires 4–64 printable ASCII characters. Without a PIN, any device on the LAN can send power commands; the PIN travels in cleartext over local HTTP (see FAQ below). |
-| **Brute-Force Protection** | 5 consecutive failed PIN attempts lock out the source IP for **60 seconds** (`HTTP 429` with `retry_after` in JSON) while preserving active lockouts during cleanup. |
-| **Browser CSRF Protection** | `POST` requests containing a browser `Origin` header are rejected with `HTTP 403` (`browser_requests_not_allowed`), blocking malicious web pages from triggering local power actions even when no PIN is configured. |
-| **Locked File Permissions** | Config files holding the PIN are written atomically with mode `0600` (directory `0700`) via environment variables on Linux, and restricted strictly to `SYSTEM` & `Administrators` via universal-SID `icacls` ACLs on Windows. On Windows, the installer also verifies the install directory is not a symlink/junction and is owned exclusively by `SYSTEM` or `Administrators`. |
-| **Local Scope** | Uses lightweight local HTTP intended **strictly for trusted private LANs**. Never port-forward or expose the agent port to the public internet. |
-
----
-
-## API Reference
-
-All endpoints speak JSON. When a PIN is configured, send it in the `X-Auth-Token` HTTP header.
-
-| Method | Endpoint | Auth | Description | Success Response (`200 OK`) |
-| --- | --- | :---: | --- | --- |
-| `GET` | `/status` | No | Health check, hostname, MAC, interface, and auth flag | `{"service":"lan-power-agent","version":"1.0","status":"online","hostname":"PC","mac":"AA:BB:CC:11:22:33","interface":"eth0","auth_required":true}` |
-| `POST` | `/verify` | Yes | Verify PIN without triggering a power action | `{"ok":true,"authorized":true}` |
-| `POST` | `/sleep` | Yes | Suspend / sleep the host (`systemctl suspend` / `SetSuspendState`, may hibernate instead of sleep on Windows if Hibernation is enabled) | `{"ok":true,"action":"sleep"}` |
-| `POST` | `/reboot` | Yes | Reboot the operating system (uses `shutdown.exe /f` on Windows, forcing open apps to close) | `{"ok":true,"action":"reboot"}` |
-| `POST` | `/poweroff` | Yes | Shut down the operating system (uses `shutdown.exe /f` on Windows, forcing open apps to close) | `{"ok":true,"action":"poweroff"}` |
-
-**Error Status Codes:**
-- `401 Unauthorized` — Missing or invalid `X-Auth-Token` (`{"ok":false,"error":"unauthorized"}`)
-- `403 Forbidden` — Browser-originated `POST` request blocked (`{"ok":false,"error":"browser_requests_not_allowed"}`)
-- `429 Too Many Requests` — IP temporarily locked after 5 failed attempts (`{"ok":false,"error":"too_many_attempts","retry_after":60}`)
-- `404 Not Found` — Unknown endpoint
-
----
-
-## Repository Structure
-
-```text
-LanPower/
-├── linux/
-│   └── lanpower.sh       # Linux installer, CLI manager & embedded Python 3 agent
-├── windows/
-│   └── lanpower.ps1      # Windows installer, CLI manager & embedded PowerShell agent
-├── android/              # Kotlin / Jetpack Compose Android app
-├── assets/               # App icon and README screenshots
-└── LICENSE               # MIT License
-```
-
-### Building the Android App from Source
-
-Requires **Android Studio** (or **JDK 17+** with the **Android SDK** configured via `ANDROID_HOME` or `android/local.properties`):
-
-```bash
-cd android
-./gradlew assembleDebug        # Linux / macOS
-.\gradlew.bat assembleDebug    # Windows
-```
-
-> Release builds automatically use `android/keystore.properties` if present (gitignored) and fall back cleanly for local development clones.
-
----
-
-## Troubleshooting & FAQ
-
-<details>
-<summary><b>Wake-on-LAN doesn't wake my PC from full Shutdown (S5)</b></summary>
-
-1. Enable **Wake-on-LAN / Power On by PCI-E** in your motherboard BIOS/UEFI, and disable **ErP / Deep Sleep** if enabled.
-2. On Windows, ensure **Fast Startup** is disabled (the installer checks and offers to disable this automatically).
-3. USB Wi-Fi/Ethernet adapters typically support waking from **Sleep (S3)** rather than full **Shutdown (S5)** due to motherboard USB power limits.
-
-</details>
-
-<details>
-<summary><b>Windows only turns off the monitors instead of entering Sleep</b></summary>
-
-This happens when an active Windows process or driver holds a power request (such as media playback, downloads, or a USB device immediately waking the system). Run the following in an elevated PowerShell prompt to identify the culprit:
-```powershell
-powercfg /requests
-powercfg /lastwake
-```
-
-</details>
-
-<details>
-<summary><b>Android app shows Windows PC as "Offline" even when the agent is running</b></summary>
-
-Windows 11 defaults many Wi-Fi networks to the **Public** profile, which causes Windows Defender Firewall to block inbound LAN traffic and marks the PC as **Offline** in the Android app:
-
-1. Open **Settings → Network & internet → Wi-Fi** (or **Ethernet**).
-2. Click your connected network and change the **Network profile type** from **Public** to **Private**.
-3. Alternatively, re-run `windows/lanpower.ps1` (Option `1`), which detects `Public` profiles automatically and offers to switch them for you.
-
-</details>
-
-<details>
-<summary><b>How do I uninstall the agent completely?</b></summary>
-
-Re-run the installer script and choose **Option `4` (Uninstall)**. It cleanly stops and removes the background service/scheduled task, deletes all configuration files, and removes the firewall rules created by LanPower.
-
-</details>
-
-<details>
-<summary><b>Why does the agent use HTTP instead of HTTPS?</b></summary>
-
-LanPower is designed strictly for **trusted private LANs** with zero third-party packages and zero-config setup:
-
-1. **Private IPs & Certificates:** Public Certificate Authorities (like Let's Encrypt) cannot issue trusted certificates for local LAN IPs (`192.168.x.x`). Using self-signed certificates forces Android to either reject connections, bypass TLS verification (giving a false sense of security), or require manual certificate pinning for every device.
-2. **Zero-Friction Native Setup:** Generating and binding TLS certificates cleanly across Windows (`HttpListener` + certificate store + `netsh`) and Linux (`openssl`) introduces OS-specific fragility and complicates clean uninstallation.
-3. **Practical LAN Threat Model:** The agent is meant for networks you trust. When a firewall is active, the installer scopes the rule to your local private subnet, browser-originated `POST` requests (`Origin` header) are blocked (`HTTP 403`), and the optional PIN uses constant-time comparison with brute-force rate limiting (`HTTP 429`). Keep in mind that the PIN is sent unencrypted and does not change between requests, so anyone who can sniff your LAN (such as guests on the same Wi-Fi or a compromised IoT device) could read and replay it. The PIN protects against casual or accidental use, not against a hostile local network — for extra safety, put guests and IoT devices on an isolated network or VLAN.
-
-*Never port-forward or expose the agent port to the public internet. If you need remote control outside your home network, access your LAN through a VPN such as WireGuard or Tailscale.*
-
-</details>
-
----
-
-## License
-
-This project is open source and licensed under the [MIT License](LICENSE).
-
----
-
-<p align="center">
-  Made with ❤️ by <a href="https://github.com/Mohammask">Mohammask</a>
-</p>
+本分支沿用上游的 [MIT 许可证](LICENSE)。

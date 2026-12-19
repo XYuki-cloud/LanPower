@@ -29,3 +29,10 @@ android/keystore.properties
 # Ensure Gradle Wrapper jar is tracked
 !android/gradle/wrapper/gradle-wrapper.jar
 !gradle-wrapper.jar
+
+# Local Windows builds and packaging
+windows/**/bin/
+windows/**/obj/
+dist/
+*.pfx
+*.p12

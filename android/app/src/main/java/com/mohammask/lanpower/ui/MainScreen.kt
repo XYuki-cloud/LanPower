@@ -1,6 +1,5 @@
 package com.mohammask.lanpower.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,7 +11,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,17 +43,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.ModeStandby
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,10 +64,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,7 +79,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,20 +89,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mohammask.lanpower.R
+import com.mohammask.lanpower.model.DEFAULT_AGENT_PORT
 import com.mohammask.lanpower.model.Device
 import com.mohammask.lanpower.model.DeviceStatus
 import com.mohammask.lanpower.model.PowerAction
@@ -117,7 +111,6 @@ import com.mohammask.lanpower.ui.theme.LanPowerStatusColors
 import com.mohammask.lanpower.ui.theme.LocalLanPowerStatusColors
 import com.mohammask.lanpower.ui.theme.MonoFontFamily
 import com.mohammask.lanpower.ui.theme.StatusColorToken
-import kotlinx.coroutines.launch
 
 private data class PowerConfirmRequest(
     val device: Device,
@@ -126,7 +119,6 @@ private data class PowerConfirmRequest(
 
 private data class SheetRequest(
     val device: Device? = null,
-    val focusPin: Boolean = false,
 )
 
 @Composable
@@ -134,106 +126,78 @@ fun MainScreen(
     viewModel: MainViewModel = viewModel(),
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val clipboardManager = LocalClipboardManager.current
-
     var sheetRequest by remember { mutableStateOf<SheetRequest?>(null) }
     var powerConfirmRequest by remember { mutableStateOf<PowerConfirmRequest?>(null) }
     var deleteConfirmDevice by remember { mutableStateOf<Device?>(null) }
+    var wakeConfirmDevice by remember { mutableStateOf<Device?>(null) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        viewModel.refreshAll(silent = true)
+    }
 
     LaunchedEffect(viewModel) {
-        viewModel.snackbarEvents.collect { event ->
-            val result = snackbarHostState.showSnackbar(
-                message = event.message,
-                actionLabel = event.actionLabel,
-                duration = if (event.actionLabel != null) {
-                    SnackbarDuration.Long
-                } else {
-                    SnackbarDuration.Short
-                },
-            )
-            if (result == SnackbarResult.ActionPerformed && event.editDeviceId != null) {
-                val target = viewModel.uiState.value.devices.firstOrNull {
-                    it.id == event.editDeviceId
-                }
-                if (target != null) {
-                    viewModel.resetSheetState()
-                    sheetRequest = SheetRequest(device = target, focusPin = true)
-                }
-            }
-        }
+        viewModel.snackbarEvents.collect { snackbarHostState.showSnackbar(it) }
     }
 
     DashboardScaffold(
         viewModel = viewModel,
         snackbarHostState = snackbarHostState,
-        onAddDeviceClick = {
-            viewModel.resetSheetState()
-            sheetRequest = SheetRequest(device = null)
-        },
-        onCopyCommand = { cmd, confirmationMessage ->
-            clipboardManager.setText(AnnotatedString(cmd))
-            scope.launch {
-                snackbarHostState.showSnackbar(confirmationMessage)
-            }
-        },
-        onSleep = { powerConfirmRequest = PowerConfirmRequest(it, PowerAction.Sleep) },
-        onReboot = { powerConfirmRequest = PowerConfirmRequest(it, PowerAction.Reboot) },
-        onShutdown = { powerConfirmRequest = PowerConfirmRequest(it, PowerAction.Shutdown) },
-        onEdit = { device ->
-            viewModel.resetSheetState()
-            sheetRequest = SheetRequest(device = device)
-        },
+        onAddDeviceClick = { sheetRequest = SheetRequest() },
+        onPower = { device, action -> powerConfirmRequest = PowerConfirmRequest(device, action) },
+        onWake = { wakeConfirmDevice = it },
+        onEdit = { sheetRequest = SheetRequest(it) },
         onDelete = { deleteConfirmDevice = it },
     )
 
-    // Add / Edit Device Modal Sheet
     sheetRequest?.let { request ->
         AddEditDeviceDialog(
             initialDevice = request.device,
-            focusPinOnOpen = request.focusPin,
-            sheetTransientStateFlow = viewModel.sheetTransientState,
-            onStartScan = { port -> viewModel.startLanScan(port) },
-            onStopScan = { viewModel.stopLanScan() },
-            onAutoFetch = { ip, port -> viewModel.autoFetchFromIp(ip, port) },
-            onVerifyPin = { ip, port, token -> viewModel.verifyPin(ip, port, token) },
-            onResetPinVerification = { viewModel.resetPinVerification() },
-            onSave = { savedDevice ->
-                viewModel.saveDevice(savedDevice)
-                sheetRequest = null
-            },
-            onDelete = if (request.device != null) {
-                { target ->
-                    sheetRequest = null
-                    deleteConfirmDevice = target
+            onProbe = viewModel::probe,
+            onPair = viewModel::pairDevice,
+            onEdit = viewModel::editDevice,
+            onDismiss = { sheetRequest = null },
+        )
+    }
+
+    wakeConfirmDevice?.let { device ->
+        AlertDialog(
+            onDismissRequest = { wakeConfirmDevice = null },
+            title = { Text(stringResource(R.string.dialog_wake_title, device.name)) },
+            text = { Text(stringResource(R.string.dialog_wake_message)) },
+            dismissButton = {
+                TextButton(onClick = { wakeConfirmDevice = null }) {
+                    Text(stringResource(R.string.action_cancel))
                 }
-            } else {
-                null
             },
-            onDismiss = {
-                viewModel.resetSheetState()
-                sheetRequest = null
+            confirmButton = {
+                Button(onClick = {
+                    wakeConfirmDevice = null
+                    viewModel.wakeDevice(device)
+                }) {
+                    Text(stringResource(R.string.action_wake))
+                }
             },
         )
     }
 
-    // Power Action Confirmation Dialog (Sleep / Reboot / Shutdown)
+    // Send the selected command only after explicit confirmation.
     powerConfirmRequest?.let { req ->
         val statusColors = LocalLanPowerStatusColors.current
         val isShutdown = req.action == PowerAction.Shutdown
-        val isSleep = req.action == PowerAction.Sleep
+        val isSleep = req.action == PowerAction.Sleep || req.action == PowerAction.Hibernate
         AlertDialog(
             onDismissRequest = { powerConfirmRequest = null },
             icon = {
                 Icon(
                     imageVector = when (req.action) {
                         PowerAction.Sleep -> Icons.Rounded.Bedtime
+                        PowerAction.Hibernate -> Icons.Rounded.ModeStandby
                         PowerAction.Reboot -> Icons.Rounded.RestartAlt
                         PowerAction.Shutdown -> Icons.Rounded.PowerSettingsNew
                     },
                     contentDescription = null,
                     tint = when (req.action) {
-                        PowerAction.Sleep -> statusColors.sleeping.content
+                        PowerAction.Sleep, PowerAction.Hibernate -> statusColors.sleeping.content
                         PowerAction.Reboot -> MaterialTheme.colorScheme.primary
                         PowerAction.Shutdown -> MaterialTheme.colorScheme.error
                     },
@@ -243,6 +207,7 @@ fun MainScreen(
                 Text(
                     text = when (req.action) {
                         PowerAction.Sleep -> stringResource(R.string.dialog_sleep_title, req.device.name)
+                        PowerAction.Hibernate -> stringResource(R.string.dialog_hibernate_title, req.device.name)
                         PowerAction.Reboot -> stringResource(R.string.dialog_reboot_title, req.device.name)
                         PowerAction.Shutdown -> stringResource(R.string.dialog_shutdown_title, req.device.name)
                     },
@@ -254,17 +219,22 @@ fun MainScreen(
                         PowerAction.Sleep -> stringResource(
                             R.string.dialog_sleep_message,
                             req.device.name,
-                            "${req.device.ip}:${req.device.port}",
+                            "${req.device.ip}:$DEFAULT_AGENT_PORT",
+                        )
+                        PowerAction.Hibernate -> stringResource(
+                            R.string.dialog_hibernate_message,
+                            req.device.name,
+                            "${req.device.ip}:$DEFAULT_AGENT_PORT",
                         )
                         PowerAction.Reboot -> stringResource(
                             R.string.dialog_reboot_message,
                             req.device.name,
-                            "${req.device.ip}:${req.device.port}",
+                            "${req.device.ip}:$DEFAULT_AGENT_PORT",
                         )
                         PowerAction.Shutdown -> stringResource(
                             R.string.dialog_shutdown_message,
                             req.device.name,
-                            "${req.device.ip}:${req.device.port}",
+                            "${req.device.ip}:$DEFAULT_AGENT_PORT",
                         )
                     },
                 )
@@ -299,6 +269,7 @@ fun MainScreen(
                     Text(
                         text = when (req.action) {
                             PowerAction.Sleep -> stringResource(R.string.action_sleep)
+                            PowerAction.Hibernate -> stringResource(R.string.action_hibernate)
                             PowerAction.Reboot -> stringResource(R.string.action_reboot)
                             PowerAction.Shutdown -> stringResource(R.string.action_shutdown)
                         },
@@ -351,10 +322,8 @@ private fun DashboardScaffold(
     viewModel: MainViewModel,
     snackbarHostState: SnackbarHostState,
     onAddDeviceClick: () -> Unit,
-    onCopyCommand: (command: String, confirmationMessage: String) -> Unit,
-    onSleep: (Device) -> Unit,
-    onReboot: (Device) -> Unit,
-    onShutdown: (Device) -> Unit,
+    onWake: (Device) -> Unit,
+    onPower: (Device, PowerAction) -> Unit,
     onEdit: (Device) -> Unit,
     onDelete: (Device) -> Unit,
 ) {
@@ -378,7 +347,7 @@ private fun DashboardScaffold(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (uiState.devices.isNotEmpty()) ExtendedFloatingActionButton(
                 onClick = onAddDeviceClick,
                 icon = {
                     Icon(
@@ -386,7 +355,7 @@ private fun DashboardScaffold(
                         contentDescription = stringResource(R.string.cd_add_device),
                     )
                 },
-                text = { Text("Add Device") },
+                text = { Text(stringResource(R.string.cd_add_device)) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 shape = RoundedCornerShape(18.dp),
@@ -412,18 +381,13 @@ private fun DashboardScaffold(
                 .padding(innerPadding),
         ) {
             if (!uiState.isInitialLoading && uiState.devices.isEmpty()) {
-                EmptyDashboardState(
-                    onAddClick = onAddDeviceClick,
-                    onCopyCommand = onCopyCommand,
-                )
+                EmptyDashboardState(onAddClick = onAddDeviceClick)
             } else {
                 DeviceDashboardContent(
                     devices = uiState.devices,
                     statuses = uiState.statuses,
-                    onWake = { viewModel.wakeDevice(it) },
-                    onSleep = onSleep,
-                    onReboot = onReboot,
-                    onShutdown = onShutdown,
+                    onWake = onWake,
+                    onPower = onPower,
                     onEdit = onEdit,
                     onDelete = onDelete,
                 )
@@ -499,7 +463,7 @@ private fun LanPowerTopBar(
                                     ),
                             )
                             Text(
-                                text = "$onlineCount of $totalDevices online",
+                                text = "$onlineCount / $totalDevices 台在线",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -530,9 +494,7 @@ private fun DeviceDashboardContent(
     devices: List<Device>,
     statuses: Map<String, DeviceStatus>,
     onWake: (Device) -> Unit,
-    onSleep: (Device) -> Unit,
-    onReboot: (Device) -> Unit,
-    onShutdown: (Device) -> Unit,
+    onPower: (Device, PowerAction) -> Unit,
     onEdit: (Device) -> Unit,
     onDelete: (Device) -> Unit,
 ) {
@@ -561,9 +523,7 @@ private fun DeviceDashboardContent(
                         device = device,
                         status = statuses[device.id] ?: DeviceStatus.Offline,
                         onWake = { onWake(device) },
-                        onSleep = { onSleep(device) },
-                        onReboot = { onReboot(device) },
-                        onShutdown = { onShutdown(device) },
+                        onPower = { onPower(device, it) },
                         onEdit = { onEdit(device) },
                         onDelete = { onDelete(device) },
                     )
@@ -602,9 +562,7 @@ private fun DeviceDashboardContent(
                         device = device,
                         status = statuses[device.id] ?: DeviceStatus.Offline,
                         onWake = { onWake(device) },
-                        onSleep = { onSleep(device) },
-                        onReboot = { onReboot(device) },
-                        onShutdown = { onShutdown(device) },
+                        onPower = { onPower(device, it) },
                         onEdit = { onEdit(device) },
                         onDelete = { onDelete(device) },
                     )
@@ -631,9 +589,7 @@ private fun DeviceCard(
     device: Device,
     status: DeviceStatus,
     onWake: () -> Unit,
-    onSleep: () -> Unit,
-    onReboot: () -> Unit,
-    onShutdown: () -> Unit,
+    onPower: (PowerAction) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -644,7 +600,8 @@ private fun DeviceCard(
     val borderColor by animateColorAsState(
         targetValue = when (status) {
             DeviceStatus.Online -> token.dot.copy(alpha = 0.42f)
-            DeviceStatus.Booting, DeviceStatus.Sleeping, DeviceStatus.ShuttingDown, DeviceStatus.Rebooting ->
+            DeviceStatus.Booting, DeviceStatus.Sleeping, DeviceStatus.Hibernating,
+            DeviceStatus.ShuttingDown, DeviceStatus.Rebooting ->
                 token.dot.copy(alpha = 0.50f)
             else -> MaterialTheme.colorScheme.outlineVariant
         },
@@ -701,14 +658,12 @@ private fun DeviceCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        if (device.authRequired) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = stringResource(R.string.cd_auth_required),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = stringResource(R.string.cd_auth_required),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     LiveStatusPill(status = status, token = token)
@@ -717,6 +672,7 @@ private fun DeviceCard(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
+                        enabled = !status.isTransitioning,
                         modifier = Modifier.testTag("device_menu_${device.id}"),
                     ) {
                         Icon(
@@ -729,6 +685,17 @@ private fun DeviceCard(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
                     ) {
+                        if (device.mac.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.action_wake)) },
+                                leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onWake()
+                                },
+                                modifier = Modifier.testTag("wake_button_${device.id}"),
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_edit)) },
                             leadingIcon = {
@@ -765,7 +732,7 @@ private fun DeviceCard(
                 }
             }
 
-            // Network Telemetry Block (IP:Port and MAC Address in Monospace)
+            // Show the same short pairing ID as the PC trust list.
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -779,20 +746,20 @@ private fun DeviceCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TelemetryItem(
-                        label = "ENDPOINT",
-                        value = "${device.ip}:${device.port}",
+                        label = "电脑地址",
+                        value = "${device.ip}:$DEFAULT_AGENT_PORT",
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     TelemetryItem(
-                        label = "MAC ADDRESS",
-                        value = device.mac,
+                        label = "配对 ID",
+                        value = device.id.take(8),
                         horizontalAlignment = Alignment.End,
                     )
                 }
             }
 
-            // Action Controls: Balanced 2x2 Grid (Wake | Sleep, Reboot | Shutdown)
+            // Keep the four authenticated actions together. WoL requires separate consent.
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -802,24 +769,26 @@ private fun DeviceCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PowerActionButton(
-                        label = stringResource(R.string.action_wake),
-                        icon = Icons.Rounded.Bolt,
-                        containerColor = statusColors.wakeAction.container,
-                        contentColor = statusColors.wakeAction.content,
-                        onClick = onWake,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("wake_button_${device.id}"),
-                    )
-                    PowerActionButton(
                         label = stringResource(R.string.action_sleep),
                         icon = Icons.Rounded.Bedtime,
                         containerColor = statusColors.sleepAction.container,
                         contentColor = statusColors.sleepAction.content,
-                        onClick = onSleep,
+                        onClick = { onPower(PowerAction.Sleep) },
+                        enabled = !status.isTransitioning,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("sleep_button_${device.id}"),
+                    )
+                    PowerActionButton(
+                        label = stringResource(R.string.action_hibernate),
+                        icon = Icons.Rounded.ModeStandby,
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        onClick = { onPower(PowerAction.Hibernate) },
+                        enabled = !status.isTransitioning,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("hibernate_button_${device.id}"),
                     )
                 }
                 Row(
@@ -831,7 +800,8 @@ private fun DeviceCard(
                         icon = Icons.Rounded.RestartAlt,
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        onClick = onReboot,
+                        onClick = { onPower(PowerAction.Reboot) },
+                        enabled = !status.isTransitioning,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("reboot_button_${device.id}"),
@@ -841,7 +811,8 @@ private fun DeviceCard(
                         icon = Icons.Rounded.PowerSettingsNew,
                         containerColor = MaterialTheme.colorScheme.errorContainer,
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        onClick = onShutdown,
+                        onClick = { onPower(PowerAction.Shutdown) },
+                        enabled = !status.isTransitioning,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("shutdown_button_${device.id}"),
@@ -863,6 +834,7 @@ private fun LiveStatusPill(
         DeviceStatus.Checking -> stringResource(R.string.status_checking)
         DeviceStatus.Booting -> stringResource(R.string.status_booting)
         DeviceStatus.Sleeping -> stringResource(R.string.status_sleeping)
+        DeviceStatus.Hibernating -> stringResource(R.string.status_hibernating)
         DeviceStatus.ShuttingDown -> stringResource(R.string.status_shutting_down)
         DeviceStatus.Rebooting -> stringResource(R.string.status_rebooting)
     }
@@ -945,11 +917,13 @@ private fun PowerActionButton(
     icon: ImageVector,
     containerColor: Color,
     contentColor: Color,
+    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     FilledTonalButton(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = containerColor,
@@ -977,39 +951,10 @@ private fun PowerActionButton(
     }
 }
 
-private enum class AgentPlatform {
-    Linux,
-    Windows,
-}
-
 private const val GITHUB_REPO_URL = "https://github.com/Mohammask/LanPower"
 
 @Composable
-private fun EmptyDashboardState(
-    onAddClick: () -> Unit,
-    onCopyCommand: (command: String, confirmationMessage: String) -> Unit,
-) {
-    var selectedPlatform by remember { mutableStateOf(AgentPlatform.Linux) }
-    val commandScrollState = rememberScrollState()
-
-    val linuxCommand = stringResource(R.string.empty_command_linux)
-    val windowsCommand = stringResource(R.string.empty_command_windows)
-    val linuxCopiedMessage = stringResource(R.string.snackbar_linux_command_copied)
-    val windowsCopiedMessage = stringResource(R.string.snackbar_windows_command_copied)
-
-    val activeCommand = when (selectedPlatform) {
-        AgentPlatform.Linux -> linuxCommand
-        AgentPlatform.Windows -> windowsCommand
-    }
-    val activeCopiedMessage = when (selectedPlatform) {
-        AgentPlatform.Linux -> linuxCopiedMessage
-        AgentPlatform.Windows -> windowsCopiedMessage
-    }
-
-    LaunchedEffect(selectedPlatform) {
-        commandScrollState.scrollTo(0)
-    }
-
+private fun EmptyDashboardState(onAddClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1021,7 +966,7 @@ private fun EmptyDashboardState(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 440.dp)
-                .padding(bottom = 96.dp),
+                .padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -1077,87 +1022,16 @@ private fun EmptyDashboardState(
                 )
             }
 
-            // Segmented OS Toggle + One-Line Scrollable Command Card
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                PlatformSegmentedToggle(
-                    selected = selectedPlatform,
-                    onSelect = { selectedPlatform = it },
-                )
-
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Terminal,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(commandScrollState),
-                        ) {
-                            Text(
-                                text = activeCommand,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = MonoFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        IconButton(
-                            onClick = { onCopyCommand(activeCommand, activeCopiedMessage) },
-                            modifier = Modifier.testTag("copy_setup_command_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = stringResource(R.string.cd_copy_command),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = selectedPlatform == AgentPlatform.Windows) {
-                    Text(
-                        text = stringResource(R.string.empty_windows_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.testTag("windows_admin_hint"),
-                    )
-                }
-            }
-
             Button(
                 onClick = onAddClick,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
-                    .testTag("empty_scan_add_button"),
+                    .testTag("empty_add_button"),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Radar,
+                    imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                 )
@@ -1170,83 +1044,6 @@ private fun EmptyDashboardState(
 
             CreatorFooter(modifier = Modifier.padding(top = 4.dp))
         }
-    }
-}
-
-@Composable
-private fun PlatformSegmentedToggle(
-    selected: AgentPlatform,
-    onSelect: (AgentPlatform) -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlatformSegmentItem(
-                label = stringResource(R.string.os_linux),
-                selected = selected == AgentPlatform.Linux,
-                onClick = { onSelect(AgentPlatform.Linux) },
-                modifier = Modifier.testTag("os_toggle_linux"),
-            )
-            PlatformSegmentItem(
-                label = stringResource(R.string.os_windows),
-                selected = selected == AgentPlatform.Windows,
-                onClick = { onSelect(AgentPlatform.Windows) },
-                modifier = Modifier.testTag("os_toggle_windows"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlatformSegmentItem(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(180),
-        label = "segmentContainer",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = tween(180),
-        label = "segmentContent",
-    )
-
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(containerColor)
-            .clickable(onClick = onClick)
-            .heightIn(min = 40.dp)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = contentColor,
-            maxLines = 1,
-            softWrap = false,
-        )
     }
 }
 
@@ -1282,7 +1079,7 @@ private fun DeviceStatus.toColorToken(
     DeviceStatus.Offline -> colors.offline
     DeviceStatus.Checking -> colors.checking
     DeviceStatus.Booting -> colors.booting
-    DeviceStatus.Sleeping -> colors.sleeping
+    DeviceStatus.Sleeping, DeviceStatus.Hibernating -> colors.sleeping
     DeviceStatus.ShuttingDown -> colors.shuttingDown
     DeviceStatus.Rebooting -> colors.rebooting
 }

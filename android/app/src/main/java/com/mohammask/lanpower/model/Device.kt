@@ -1,20 +1,24 @@
 package com.mohammask.lanpower.model
 
 import java.util.Locale
-import java.util.UUID
 
 const val DEFAULT_AGENT_PORT = 8888
 
+/** Public pairing metadata. The ID refers to an Android Keystore key, never a PIN. */
 data class Device(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String,
+    val fingerprint: String,
     val name: String,
     val ip: String,
-    val port: Int = DEFAULT_AGENT_PORT,
-    val mac: String,
-    val broadcastIp: String,
-    val authToken: String = "",
-    val authRequired: Boolean = false,
-)
+    val mac: String = "",
+) {
+    init {
+        require(id.matches(Regex("[0-9A-F]{32}")))
+        require(fingerprint.matches(Regex("[0-9A-F]{64}")))
+        require(NetworkValidation.isValidIpv4(ip))
+        require(mac.isEmpty() || NetworkValidation.isValidMac(mac))
+    }
+}
 
 enum class DeviceStatus {
     Online,
@@ -22,41 +26,18 @@ enum class DeviceStatus {
     Checking,
     Booting,
     Sleeping,
+    Hibernating,
     ShuttingDown,
     Rebooting;
 
-    val isTransitioning: Boolean
-        get() = this == Checking ||
-            this == Booting ||
-            this == Sleeping ||
-            this == ShuttingDown ||
-            this == Rebooting
+    val isTransitioning: Boolean get() = this != Online && this != Offline
 }
 
-enum class PowerAction(val endpoint: String) {
-    Sleep("sleep"),
-    Reboot("reboot"),
-    Shutdown("poweroff"),
-}
-
-data class DiscoveredDevice(
-    val hostname: String,
-    val ip: String,
-    val port: Int,
-    val mac: String,
-    val broadcastIp: String,
-    val networkInterface: String,
-    val authRequired: Boolean,
-    val version: String,
-)
-
-sealed interface PinVerificationState {
-    data object Idle : PinVerificationState
-    data object Verifying : PinVerificationState
-    data object Valid : PinVerificationState
-    data object Invalid : PinVerificationState
-    data class RateLimited(val retryAfterSeconds: Int) : PinVerificationState
-    data class Unreachable(val message: String) : PinVerificationState
+enum class PowerAction(val endpoint: String, val pending: DeviceStatus) {
+    Sleep("sleep", DeviceStatus.Sleeping),
+    Hibernate("hibernate", DeviceStatus.Hibernating),
+    Reboot("reboot", DeviceStatus.Rebooting),
+    Shutdown("poweroff", DeviceStatus.ShuttingDown),
 }
 
 object NetworkValidation {
@@ -75,7 +56,7 @@ object NetworkValidation {
         val parts = trimmed.split('.')
         if (parts.size != 4) return false
         return parts.all { part ->
-            if (part.isEmpty() || part.length > 3 || !part.all { it.isDigit() }) {
+            if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) {
                 false
             } else {
                 val value = part.toIntOrNull() ?: return@all false

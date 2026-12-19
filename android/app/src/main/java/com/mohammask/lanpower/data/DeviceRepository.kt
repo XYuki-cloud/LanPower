@@ -1,122 +1,101 @@
 package com.mohammask.lanpower.data
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
+import android.security.keystore.KeyProperties
+import android.security.keystore.KeyProtection
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.mohammask.lanpower.model.DEFAULT_AGENT_PORT
 import com.mohammask.lanpower.model.Device
-import com.mohammask.lanpower.model.NetworkValidation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
+import java.security.KeyStore
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
-private val Context.lanPowerDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "lanpower_devices_store",
-)
+private val Context.lanPowerDataStore by preferencesDataStore(name = "lanpower_trusted_devices")
 
-class DeviceRepository(private val context: Context) {
+class DeviceRepository(context: Context) {
+    private val data = context.lanPowerDataStore
+    private val devicesKey = stringPreferencesKey("paired_devices")
+    private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
+    private val Device.alias get() = "lanpower.v2.$id"
 
-    private val devicesKey = stringPreferencesKey("devices_json")
+    val devicesFlow: Flow<List<Device>> = data.data.map { deserialize(it[devicesKey]) }
 
-    val devicesFlow: Flow<List<Device>> = context.lanPowerDataStore.data.map { prefs ->
-        val raw = prefs[devicesKey]
-        if (raw.isNullOrBlank()) {
-            emptyList()
-        } else {
-            deserializeDevices(raw)
-        }
+    suspend fun keyFor(device: Device): SecretKey = withContext(Dispatchers.IO) {
+        store.getKey(device.alias, null) as? SecretKey
+            ?: error("手机上的密钥已丢失，请先在电脑上撤销信任，再删除此记录并重新配对。")
     }
 
-    suspend fun upsertDevice(device: Device) {
-        context.lanPowerDataStore.edit { prefs ->
-            val current = deserializeDevices(prefs[devicesKey].orEmpty()).toMutableList()
-            val normalized = device.copy(
-                name = device.name.trim(),
-                ip = device.ip.trim(),
-                mac = NetworkValidation.normalizeMac(device.mac),
-                broadcastIp = device.broadcastIp.trim().ifBlank {
-                    NetworkValidation.computeBroadcastIp(device.ip)
-                },
-            )
-            val existingIndex = current.indexOfFirst { it.id == normalized.id }
-            if (existingIndex >= 0) {
-                current[existingIndex] = normalized
-            } else {
-                current.add(normalized)
+    suspend fun addDevice(device: Device, key: ByteArray) {
+        // Finish both writes even if the UI disappears after the PC consumes the PIN.
+        withContext(Dispatchers.IO + NonCancellable) {
+            require(key.size == 32)
+            check(!store.containsAlias(device.alias))
+            val keySpec = SecretKeySpec(key, KeyProperties.KEY_ALGORITHM_HMAC_SHA256)
+            val protection = KeyProtection.Builder(KeyProperties.PURPOSE_SIGN).build()
+            store.setEntry(device.alias, KeyStore.SecretKeyEntry(keySpec), protection)
+            try {
+                data.edit { prefs ->
+                    val devices = deserialize(prefs[devicesKey])
+                    check(devices.none { it.id == device.id || it.fingerprint == device.fingerprint })
+                    prefs[devicesKey] = serialize(devices + device)
+                }
+            } catch (e: Exception) {
+                store.deleteEntry(device.alias)
+                throw e
             }
-            prefs[devicesKey] = serializeDevices(current)
         }
     }
 
-    suspend fun deleteDevice(deviceId: String) {
-        context.lanPowerDataStore.edit { prefs ->
-            val updated = deserializeDevices(prefs[devicesKey].orEmpty())
-                .filterNot { it.id == deviceId }
-            prefs[devicesKey] = serializeDevices(updated)
+    suspend fun updateDevice(device: Device) {
+        data.edit { prefs ->
+            val devices = deserialize(prefs[devicesKey])
+            prefs[devicesKey] = serialize(devices.map { current ->
+                if (current.id == device.id && current.fingerprint == device.fingerprint) device else current
+            })
         }
     }
 
-    suspend fun updateDeviceAuthRequired(deviceId: String, authRequired: Boolean) {
-        context.lanPowerDataStore.edit { prefs ->
-            val current = deserializeDevices(prefs[devicesKey].orEmpty())
-            val target = current.firstOrNull { it.id == deviceId } ?: return@edit
-            if (target.authRequired == authRequired) return@edit
-            val updated = current.map { device ->
-                if (device.id == deviceId) device.copy(authRequired = authRequired) else device
+    suspend fun deleteDevice(device: Device) {
+        withContext(Dispatchers.IO + NonCancellable) {
+            if (store.containsAlias(device.alias)) store.deleteEntry(device.alias)
+            data.edit { prefs ->
+                prefs[devicesKey] = serialize(deserialize(prefs[devicesKey]).filterNot { it.id == device.id })
             }
-            prefs[devicesKey] = serializeDevices(updated)
         }
     }
 
-    private fun serializeDevices(devices: List<Device>): String {
-        val array = JSONArray()
+    private fun serialize(devices: List<Device>): String = JSONArray().apply {
         for (device in devices) {
-            val obj = JSONObject().apply {
+            put(JSONObject().apply {
                 put("id", device.id)
+                put("fingerprint", device.fingerprint)
                 put("name", device.name)
                 put("ip", device.ip)
-                put("port", device.port)
                 put("mac", device.mac)
-                put("broadcastIp", device.broadcastIp)
-                put("authToken", device.authToken)
-                put("authRequired", device.authRequired)
-            }
-            array.put(obj)
+            })
         }
-        return array.toString()
-    }
+    }.toString()
 
-    private fun deserializeDevices(raw: String): List<Device> {
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList(array.length()) {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val ip = obj.optString("ip", "").trim()
-                    val mac = NetworkValidation.normalizeMac(obj.optString("mac", ""))
-                    if (ip.isEmpty() && mac.isEmpty()) continue
-                    add(
-                        Device(
-                            id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
-                            name = obj.optString("name", ip).ifBlank { ip },
-                            ip = ip,
-                            port = obj.optInt("port", DEFAULT_AGENT_PORT).coerceIn(1, 65535),
-                            mac = mac,
-                            broadcastIp = obj.optString("broadcastIp", "").ifBlank {
-                                NetworkValidation.computeBroadcastIp(ip)
-                            },
-                            authToken = obj.optString("authToken", ""),
-                            authRequired = obj.optBoolean("authRequired", false),
-                        ),
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
+    private fun deserialize(raw: String?): List<Device> {
+        if (raw == null) return emptyList()
+        val array = JSONArray(raw)
+        return List(array.length()) { i ->
+            val obj = array.getJSONObject(i)
+            Device(
+                id = obj.getString("id"),
+                fingerprint = obj.getString("fingerprint"),
+                name = obj.getString("name"),
+                ip = obj.getString("ip"),
+                mac = obj.getString("mac"),
+            )
+        }
     }
 }
